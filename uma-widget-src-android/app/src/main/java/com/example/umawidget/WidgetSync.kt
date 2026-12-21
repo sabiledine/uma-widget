@@ -27,6 +27,7 @@ internal fun fetchWidgetData(context: Context, userId: String, onResult: (Widget
     val lastData = loadLastData(sharedPref, userId)
 
     if (!isOnline(context)) {
+        checkRecharge(context)
         onResult(lastData, "Offline")
         return
     }
@@ -38,6 +39,7 @@ internal fun fetchWidgetData(context: Context, userId: String, onResult: (Widget
         if (isDone) return
         isDone = true
         handler.removeCallbacksAndMessages(null)
+        checkRecharge(context)
         onResult(data, errorMsg)
     }
 
@@ -86,7 +88,7 @@ private fun isOnline(context: Context): Boolean {
     return capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
 }
 
-private fun loadLastData(sharedPref: SharedPreferences, userId: String): WidgetData {
+internal fun loadLastData(sharedPref: SharedPreferences, userId: String): WidgetData {
     val currentTimeSeconds = System.currentTimeMillis() / 1000
 
     // Never show the values of another account
@@ -106,6 +108,10 @@ private fun loadLastData(sharedPref: SharedPreferences, userId: String): WidgetD
 
 private fun saveLastData(sharedPref: SharedPreferences, userId: String, data: WidgetData) {
     val editor = sharedPref.edit()
+    if (sharedPref.getString("last_user_id", "") != userId) {
+        editor.remove("notified_tp")
+        editor.remove("notified_rp")
+    }
     editor.putString("last_user_id", userId)
     editor.putString("last_tp", data.tpBase?.toString())
     editor.putLong("last_update_tp", data.lastUpdateTp)

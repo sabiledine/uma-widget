@@ -1,6 +1,9 @@
 package com.example.umawidget
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
@@ -14,6 +17,7 @@ import android.widget.Switch
 import android.widget.Toast
 import android.widget.ImageView
 import android.widget.RadioGroup
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import com.bumptech.glide.Glide
 import com.google.firebase.database.FirebaseDatabase
@@ -30,6 +34,17 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnSave: Button
     private lateinit var mainScrollView: ScrollView
     private lateinit var radioGroupAlign: RadioGroup
+    private lateinit var switchNotifyTp: Switch
+    private lateinit var switchNotifyRp: Switch
+    private lateinit var inputTpThreshold: EditText
+
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->
+        if (!isGranted) {
+            switchNotifyTp.isChecked = false
+            switchNotifyRp.isChecked = false
+            Toast.makeText(this, "Allow notifications in Android settings", Toast.LENGTH_LONG).show()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -43,6 +58,9 @@ class MainActivity : AppCompatActivity() {
         btnSave = findViewById(R.id.btn_save)
         mainScrollView = findViewById(R.id.main_scrollview)
         radioGroupAlign = findViewById(R.id.radio_group_align)
+        switchNotifyTp = findViewById(R.id.switch_notify_tp)
+        switchNotifyRp = findViewById(R.id.switch_notify_rp)
+        inputTpThreshold = findViewById(R.id.input_tp_threshold)
 
         val btnReseauSocial = findViewById<ImageView>(R.id.btn_reseau_social)
         btnReseauSocial.setOnClickListener {
@@ -62,8 +80,23 @@ class MainActivity : AppCompatActivity() {
             applyAppBackground(inputBgUrl.text.toString().trim(), isChecked)
         }
 
+        switchNotifyTp.setOnCheckedChangeListener { _, isChecked ->
+            if (isChecked) askNotificationPermission()
+        }
+
+        switchNotifyRp.setOnCheckedChangeListener { _, isChecked ->
+            if (isChecked) askNotificationPermission()
+        }
+
         btnSave.setOnClickListener {
             saveData()
+        }
+    }
+
+    private fun askNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 
@@ -87,6 +120,9 @@ class MainActivity : AppCompatActivity() {
         inputBgUrl.setText(savedUrl)
         switchAppBg.isChecked = useAppBg
         switchTextColor.isChecked = useBlackText
+        switchNotifyTp.isChecked = sharedPref.getBoolean("notify_tp", false)
+        switchNotifyRp.isChecked = sharedPref.getBoolean("notify_rp", false)
+        inputTpThreshold.setText(sharedPref.getInt("tp_threshold", 100).toString())
 
         applyAppBackground(savedUrl ?: "", useAppBg)
     }
@@ -135,12 +171,18 @@ class MainActivity : AppCompatActivity() {
             else -> "CENTER"
         }
 
+        val tpThreshold = inputTpThreshold.text.toString().toIntOrNull()?.coerceIn(1, 100) ?: 100
+        inputTpThreshold.setText(tpThreshold.toString())
+
         editor.putString("pseudo", pseudo)
         editor.putString("pin", pin)
         editor.putString("bg_url", bgUrl)
         editor.putBoolean("use_app_bg", useAppBg)
         editor.putBoolean("use_black_text", useBlackText)
         editor.putString("bg_align", alignement)
+        editor.putBoolean("notify_tp", switchNotifyTp.isChecked)
+        editor.putBoolean("notify_rp", switchNotifyRp.isChecked)
+        editor.putInt("tp_threshold", tpThreshold)
         editor.apply()
 
         btnSave.text = "SYNC COMPLETE"
