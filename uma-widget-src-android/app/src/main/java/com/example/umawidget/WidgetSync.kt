@@ -11,6 +11,7 @@ import com.google.firebase.database.FirebaseDatabase
 // Both together must stay under the 10s limit of a broadcast receiver
 private const val SYNC_TIMEOUT_MS = 5000L
 internal const val IMAGE_TIMEOUT_MS = 4000L
+private const val RETRY_DELAY_MS = 200L
 
 internal class WidgetData(
     val tpBase: Int?,
@@ -48,38 +49,46 @@ internal fun fetchWidgetData(context: Context, userId: String, onResult: (Widget
     val databaseUrl = "https://uma-widget-default-rtdb.europe-west1.firebasedatabase.app/"
     val dbRef = FirebaseDatabase.getInstance(databaseUrl).getReference("users").child(userId)
 
-    dbRef.get().addOnSuccessListener { snapshot ->
-        if (isDone) return@addOnSuccessListener
+    fun readAccount() {
+        dbRef.get().addOnSuccessListener { snapshot ->
+            if (isDone) return@addOnSuccessListener
 
-        if (snapshot.exists()) {
-            val tpBase = snapshot.child("tp").value?.toString()?.toIntOrNull()
-            val rpBase = snapshot.child("rp").value?.toString()?.toIntOrNull()
-            val karatsTotal = snapshot.child("karats").value?.toString()
-            val lastUpdateTp = snapshot.child("last_update_tp").value?.toString()?.toLongOrNull()
-            val lastUpdateRp = snapshot.child("last_update_rp").value?.toString()?.toLongOrNull()
-            val currentTimeSeconds = System.currentTimeMillis() / 1000
+            if (snapshot.exists()) {
+                val tpBase = snapshot.child("tp").value?.toString()?.toIntOrNull()
+                val rpBase = snapshot.child("rp").value?.toString()?.toIntOrNull()
+                val karatsTotal = snapshot.child("karats").value?.toString()
+                val lastUpdateTp = snapshot.child("last_update_tp").value?.toString()?.toLongOrNull()
+                val lastUpdateRp = snapshot.child("last_update_rp").value?.toString()?.toLongOrNull()
+                val currentTimeSeconds = System.currentTimeMillis() / 1000
 
-            // Replace missing values with the last known ones
-            val data = WidgetData(
-                tpBase ?: lastData.tpBase,
-                if (tpBase != null) lastUpdateTp ?: currentTimeSeconds else lastData.lastUpdateTp,
-                rpBase ?: lastData.rpBase,
-                if (rpBase != null) lastUpdateRp ?: currentTimeSeconds else lastData.lastUpdateRp,
-                karatsTotal ?: lastData.karatsTotal,
-                snapshot.child("bg_url").value?.toString()
-            )
-            saveLastData(sharedPref, userId, data)
+                // Replace missing values with the last known ones
+                val data = WidgetData(
+                    tpBase ?: lastData.tpBase,
+                    if (tpBase != null) lastUpdateTp ?: currentTimeSeconds else lastData.lastUpdateTp,
+                    rpBase ?: lastData.rpBase,
+                    if (rpBase != null) lastUpdateRp ?: currentTimeSeconds else lastData.lastUpdateRp,
+                    karatsTotal ?: lastData.karatsTotal,
+                    snapshot.child("bg_url").value?.toString()
+                )
+                saveLastData(sharedPref, userId, data)
 
-            val isMissing = tpBase == null || rpBase == null || karatsTotal == null || lastUpdateTp == null || lastUpdateRp == null
-            finishSync(data, if (isMissing) "Missing data" else null)
-        } else {
-            finishSync(lastData, "No account")
+                val isMissing = tpBase == null || rpBase == null || karatsTotal == null || lastUpdateTp == null || lastUpdateRp == null
+                finishSync(data, if (isMissing) "Missing data" else null)
+            } else {
+                finishSync(lastData, "No account")
+            }
+        }.addOnFailureListener { e ->
+            // Firebase gives up after 3s with "Client is offline", so retry until the timeout
+            val isUnreachable = e.message?.contains("offline", ignoreCase = true) == true
+            if (isUnreachable) {
+                if (!isDone) handler.postDelayed({ readAccount() }, RETRY_DELAY_MS)
+            } else {
+                finishSync(lastData, "Sync error")
+            }
         }
-    }.addOnFailureListener { e ->
-        // Firebase reports "Client is offline" when its server can't be reached
-        val isUnreachable = e.message?.contains("offline", ignoreCase = true) == true
-        finishSync(lastData, if (isUnreachable) "No response" else "Sync error")
     }
+
+    readAccount()
 }
 
 private fun isOnline(context: Context): Boolean {
