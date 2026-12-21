@@ -24,6 +24,11 @@ import com.bumptech.glide.signature.ObjectKey
 import com.google.firebase.database.FirebaseDatabase
 import android.graphics.PorterDuff
 import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.core.widget.doAfterTextChanged
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import androidx.activity.result.PickVisualMediaRequest
 import java.io.File
 
@@ -44,6 +49,8 @@ class MainActivity : AppCompatActivity() {
 
     // Image shown in the app, saved only with the save button
     private var currentImage: File? = null
+
+    private val previewRunnable = Runnable { updatePreview() }
 
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->
         if (!isGranted) {
@@ -92,6 +99,20 @@ class MainActivity : AppCompatActivity() {
         val imagePath = savedInstanceState?.getString("current_image")
         if (imagePath != null) {
             showCurrentImage(if (imagePath.isEmpty()) null else File(imagePath))
+        }
+
+        // Wait for the end of typing before loading the image
+        inputBgUrl.doAfterTextChanged {
+            inputBgUrl.removeCallbacks(previewRunnable)
+            inputBgUrl.postDelayed(previewRunnable, 600)
+        }
+
+        radioGroupAlign.setOnCheckedChangeListener { _, _ ->
+            updatePreview()
+        }
+
+        switchTextColor.setOnCheckedChangeListener { _, _ ->
+            updatePreview()
         }
 
         btnGallery.setOnClickListener {
@@ -152,6 +173,76 @@ class MainActivity : AppCompatActivity() {
         currentImage = image
         btnGallery.text = if (image == null) "Choose from gallery" else "Remove gallery image"
         applyAppBackground(inputBgUrl.text.toString().trim(), switchAppBg.isChecked)
+        updatePreview()
+    }
+
+    // Same layout as the big widget, with the settings not saved yet
+    private fun updatePreview() {
+        if (isDestroyed) return
+
+        val sharedPref = getSharedPreferences("UmaWidgetPrefs", Context.MODE_PRIVATE)
+        val userId = "${inputPseudo.text.toString().trim()}-${inputPin.text.toString().trim()}"
+        val data = loadLastData(sharedPref, userId)
+        val currentTimeSeconds = System.currentTimeMillis() / 1000
+
+        val tpRemaining = data.tpBase?.let { data.lastUpdateTp + (100 - it) * 600L - currentTimeSeconds }
+        val rpRemaining = data.rpBase?.let { data.lastUpdateRp + (5 - it) * 7200L - currentTimeSeconds }
+
+        setPreviewText(R.id.widget_day, SimpleDateFormat("EEE", Locale.ENGLISH).format(Date()))
+        setPreviewText(R.id.widget_date, SimpleDateFormat("MM/dd", Locale.ENGLISH).format(Date()))
+        setPreviewText(R.id.tv_sync_status, "Preview")
+        setPreviewText(R.id.tv_tp_value, "${getRechargedValue(tpRemaining, 100, 600L)}/100")
+        setPreviewText(R.id.tv_rp_value, "${getRechargedValue(rpRemaining, 5, 7200L)}/5")
+        setPreviewText(R.id.tv_tp_time, formatRemainingTime(tpRemaining ?: 0L))
+        setPreviewText(R.id.tv_rp_time, formatRemainingTime(rpRemaining ?: 0L))
+        setPreviewText(R.id.tv_karats_value, data.karatsTotal ?: "--")
+
+        val image = currentImage
+        val url = inputBgUrl.text.toString().trim()
+        val hasBackground = image != null || url.startsWith("http")
+        val textColor = if (hasBackground && switchTextColor.isChecked) Color.BLACK else Color.WHITE
+
+        val textIds = listOf(
+            R.id.widget_day, R.id.widget_date, R.id.tv_sync_status, R.id.tv_tp_value, R.id.tv_rp_value,
+            R.id.tv_karats_value, R.id.tv_tp_time, R.id.tv_rp_time, R.id.tv_free_karats_label
+        )
+        for (textId in textIds) {
+            findViewById<TextView>(textId).setTextColor(textColor)
+        }
+
+        findViewById<android.view.View>(R.id.widget_main_layout).clipToOutline = true
+        findViewById<TextView>(R.id.tv_no_bg_message).visibility = if (hasBackground) android.view.View.GONE else android.view.View.VISIBLE
+        val previewImageView = findViewById<ImageView>(R.id.widget_background_img)
+
+        if (hasBackground) {
+            Glide.with(this)
+                .load(image ?: url)
+                .signature(ObjectKey(image?.lastModified() ?: 0L))
+                .override(800, 400)
+                .transform(AlignmentCrop(getAlignment()))
+                .into(previewImageView)
+        } else {
+            Glide.with(this).clear(previewImageView)
+        }
+    }
+
+    private fun setPreviewText(textId: Int, text: String) {
+        findViewById<TextView>(textId).text = text
+    }
+
+    private fun getRechargedValue(remainingSeconds: Long?, maxValue: Int, secondsPerUnit: Long): String {
+        if (remainingSeconds == null) return "--"
+        if (remainingSeconds <= 0) return maxValue.toString()
+        val missing = (remainingSeconds + secondsPerUnit - 1) / secondsPerUnit
+        return (maxValue - missing).toString()
+    }
+
+    private fun getAlignment(): String {
+        return when(radioGroupAlign.checkedRadioButtonId) {
+            R.id.radio_top -> "TOP"
+            R.id.radio_bottom -> "BOTTOM"
+            else -> "CENTER"
+        }
     }
 
     private fun askNotificationPermission() {
@@ -226,12 +317,6 @@ class MainActivity : AppCompatActivity() {
         val sharedPref = getSharedPreferences("UmaWidgetPrefs", Context.MODE_PRIVATE)
         val editor = sharedPref.edit()
 
-        val alignement = when(radioGroupAlign.checkedRadioButtonId) {
-            R.id.radio_top -> "TOP"
-            R.id.radio_bottom -> "BOTTOM"
-            else -> "CENTER"
-        }
-
         val tpThreshold = inputTpThreshold.text.toString().toIntOrNull()?.coerceIn(1, 100) ?: 100
         inputTpThreshold.setText(tpThreshold.toString())
 
@@ -240,7 +325,7 @@ class MainActivity : AppCompatActivity() {
         editor.putString("bg_url", bgUrl)
         editor.putBoolean("use_app_bg", useAppBg)
         editor.putBoolean("use_black_text", useBlackText)
-        editor.putString("bg_align", alignement)
+        editor.putString("bg_align", getAlignment())
 
         // The gallery image stays on the phone and replaces the URL
         val pickedImage = getPickedImage(this)

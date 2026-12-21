@@ -21,7 +21,7 @@ import java.security.MessageDigest
 import android.text.Html
 
 // Format seconds into readable text
-private fun formatRemainingTime(seconds: Long): String {
+internal fun formatRemainingTime(seconds: Long): String {
     if (seconds <= 0) return "Max"
     val hours = seconds / 3600
     val minutes = (seconds % 3600) / 60
