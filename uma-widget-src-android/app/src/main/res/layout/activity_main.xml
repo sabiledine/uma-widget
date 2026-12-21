@@ -158,6 +158,18 @@
                             android:inputType="textUri"
                             android:layout_marginBottom="12dp"/>
 
+                        <Button
+                            android:id="@+id/btn_gallery"
+                            android:layout_width="match_parent"
+                            android:layout_height="48dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:backgroundTint="#FF7DB4"
+                            android:textColor="#FFFFFF"
+                            android:textSize="13sp"
+                            android:textStyle="bold"
+                            android:layout_marginBottom="12dp"/>
+
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"

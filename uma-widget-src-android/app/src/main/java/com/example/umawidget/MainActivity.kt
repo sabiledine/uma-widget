@@ -20,9 +20,12 @@ import android.widget.RadioGroup
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import com.bumptech.glide.Glide
+import com.bumptech.glide.signature.ObjectKey
 import com.google.firebase.database.FirebaseDatabase
 import android.graphics.PorterDuff
 import android.widget.LinearLayout
+import androidx.activity.result.PickVisualMediaRequest
+import java.io.File
 
 class MainActivity : AppCompatActivity() {
 
@@ -37,6 +40,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchNotifyTp: Switch
     private lateinit var switchNotifyRp: Switch
     private lateinit var inputTpThreshold: EditText
+    private lateinit var btnGallery: Button
+
+    // Image shown in the app, saved only with the save button
+    private var currentImage: File? = null
 
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->
         if (!isGranted) {
@@ -44,6 +51,10 @@ class MainActivity : AppCompatActivity() {
             switchNotifyRp.isChecked = false
             Toast.makeText(this, "Allow notifications in Android settings", Toast.LENGTH_LONG).show()
         }
+    }
+
+    private val pickImage = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) loadPickedImage(uri)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -61,6 +72,7 @@ class MainActivity : AppCompatActivity() {
         switchNotifyTp = findViewById(R.id.switch_notify_tp)
         switchNotifyRp = findViewById(R.id.switch_notify_rp)
         inputTpThreshold = findViewById(R.id.input_tp_threshold)
+        btnGallery = findViewById(R.id.btn_gallery)
 
         val btnReseauSocial = findViewById<ImageView>(R.id.btn_reseau_social)
         btnReseauSocial.setOnClickListener {
@@ -75,6 +87,20 @@ class MainActivity : AppCompatActivity() {
             startActivity(intent)
         }
         loadSavedData()
+
+        // Keep the picked image when the screen rotates
+        val imagePath = savedInstanceState?.getString("current_image")
+        if (imagePath != null) {
+            showCurrentImage(if (imagePath.isEmpty()) null else File(imagePath))
+        }
+
+        btnGallery.setOnClickListener {
+            if (currentImage == null) {
+                pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            } else {
+                showCurrentImage(null)
+            }
+        }
 
         switchAppBg.setOnCheckedChangeListener { _, isChecked ->
             applyAppBackground(inputBgUrl.text.toString().trim(), isChecked)
@@ -91,6 +117,41 @@ class MainActivity : AppCompatActivity() {
         btnSave.setOnClickListener {
             saveData()
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("current_image", currentImage?.path ?: "")
+    }
+
+    private fun loadPickedImage(uri: Uri) {
+        btnGallery.isEnabled = false
+
+        Thread {
+            val isLoaded = try {
+                copyPickedImage(this, uri)
+                true
+            } catch (e: Exception) {
+                e.printStackTrace()
+                false
+            }
+
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                btnGallery.isEnabled = true
+                if (isLoaded) {
+                    showCurrentImage(getPickedImage(this))
+                } else {
+                    Toast.makeText(this, "Can't read this image", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
+    }
+
+    private fun showCurrentImage(image: File?) {
+        currentImage = image
+        btnGallery.text = if (image == null) "Choose from gallery" else "Remove gallery image"
+        applyAppBackground(inputBgUrl.text.toString().trim(), switchAppBg.isChecked)
     }
 
     private fun askNotificationPermission() {
@@ -124,7 +185,7 @@ class MainActivity : AppCompatActivity() {
         switchNotifyRp.isChecked = sharedPref.getBoolean("notify_rp", false)
         inputTpThreshold.setText(sharedPref.getInt("tp_threshold", 100).toString())
 
-        applyAppBackground(savedUrl ?: "", useAppBg)
+        showCurrentImage(getSavedImage(this, sharedPref))
     }
 
     private fun saveData() {
@@ -180,10 +241,22 @@ class MainActivity : AppCompatActivity() {
         editor.putBoolean("use_app_bg", useAppBg)
         editor.putBoolean("use_black_text", useBlackText)
         editor.putString("bg_align", alignement)
+
+        // The gallery image stays on the phone and replaces the URL
+        val pickedImage = getPickedImage(this)
+        if (currentImage == pickedImage && pickedImage.exists()) {
+            val fileName = savePickedImage(this)
+            editor.putString("bg_image", fileName)
+            currentImage = File(filesDir, fileName)
+        } else {
+            editor.putString("bg_image", currentImage?.name ?: "")
+        }
+
         editor.putBoolean("notify_tp", switchNotifyTp.isChecked)
         editor.putBoolean("notify_rp", switchNotifyRp.isChecked)
         editor.putInt("tp_threshold", tpThreshold)
         editor.apply()
+        cleanImages(this)
 
         btnSave.text = "SYNC COMPLETE"
         btnSave.isEnabled = true
@@ -217,12 +290,15 @@ class MainActivity : AppCompatActivity() {
     private fun applyAppBackground(url: String, useInApp: Boolean) {
         val bgImageView = findViewById<ImageView>(R.id.app_background_img)
 
-        if (useInApp && url.isNotEmpty() && url.startsWith("http")) {
+        val image = currentImage
+
+        if (useInApp && (image != null || url.startsWith("http"))) {
             bgImageView.visibility = android.view.View.VISIBLE
             mainScrollView.setBackgroundResource(0)
 
             Glide.with(this)
-                .load(url)
+                .load(image ?: url)
+                .signature(ObjectKey(image?.lastModified() ?: 0L))
                 .centerCrop()
                 .into(bgImageView)
         } else {

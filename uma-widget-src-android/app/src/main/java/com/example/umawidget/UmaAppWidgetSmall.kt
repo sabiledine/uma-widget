@@ -89,12 +89,13 @@ internal fun updateSmallAppWidget(context: Context, appWidgetManager: AppWidgetM
         var imageThread: Thread? = null
         val currentTimeSeconds = System.currentTimeMillis() / 1000
         val remoteBgUrl = data.bgUrl
+        val savedImage = getSavedImage(context, sharedPref)
 
         // Fetch color preference
         val useBlackText = sharedPref.getBoolean("use_black_text", false)
         val customTextColor = if (useBlackText) Color.BLACK else Color.WHITE
 
-        if (!remoteBgUrl.isNullOrEmpty()) {
+        if (savedImage != null || !remoteBgUrl.isNullOrEmpty()) {
             views.setViewVisibility(R.id.widget_small_background_img, android.view.View.VISIBLE)
             views.setInt(R.id.widget_small_main_layout, "setBackgroundResource", 0)
 
@@ -104,7 +105,7 @@ internal fun updateSmallAppWidget(context: Context, appWidgetManager: AppWidgetM
                 try {
                     val bitmap = Glide.with(context.applicationContext)
                         .asBitmap()
-                        .load(remoteBgUrl)
+                        .load(savedImage ?: remoteBgUrl)
                         .override(300, 300)
                         .transform(AlignmentCropSmall(alignChoice))
                         .submit()
