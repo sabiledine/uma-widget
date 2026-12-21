@@ -10,7 +10,6 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.widget.RemoteViews
 import com.bumptech.glide.Glide
-import com.google.firebase.database.FirebaseDatabase
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
@@ -26,8 +25,10 @@ class UmaAppWidgetSmall : AppWidgetProvider() {
     }
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        for (appWidgetId in appWidgetIds) {
-            updateSmallAppWidget(context, appWidgetManager, appWidgetId)
+        // Keep the process alive until the sync is finished
+        val pendingResult = goAsync()
+        updateSmallAppWidget(context, appWidgetManager, appWidgetIds) {
+            pendingResult.finish()
         }
     }
 
@@ -40,11 +41,10 @@ class UmaAppWidgetSmall : AppWidgetProvider() {
 
             val views = RemoteViews(context.packageName, R.layout.uma_app_widget_small)
             views.setTextViewText(R.id.tv_small_sync_status, "...")
-            appWidgetManager.updateAppWidget(componentName, views)
+            // Partial update to keep the last values on screen
+            appWidgetManager.partiallyUpdateAppWidget(appWidgetIds, views)
 
-            for (appWidgetId in appWidgetIds) {
-                updateSmallAppWidget(context, appWidgetManager, appWidgetId)
-            }
+            onUpdate(context, appWidgetManager, appWidgetIds)
         }
     }
 }
@@ -60,7 +60,7 @@ private fun formatRemainingTimeSmall(seconds: Long): String {
     }
 }
 
-internal fun updateSmallAppWidget(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int) {
+internal fun updateSmallAppWidget(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray, onFinished: () -> Unit) {
     val views = RemoteViews(context.packageName, R.layout.uma_app_widget_small)
 
     val intent = Intent(context, MainActivity::class.java)
@@ -77,23 +77,17 @@ internal fun updateSmallAppWidget(context: Context, appWidgetManager: AppWidgetM
 
     if (pseudo.isNullOrEmpty() || pin.isNullOrEmpty()) {
         views.setTextViewText(R.id.tv_small_sync_status, "Off")
-        appWidgetManager.updateAppWidget(appWidgetId, views)
+        appWidgetManager.updateAppWidget(appWidgetIds, views)
+        onFinished()
         return
     }
 
     val userId = "$pseudo-$pin"
-    val databaseUrl = "https://uma-widget-default-rtdb.europe-west1.firebasedatabase.app/"
-    val dbRef = FirebaseDatabase.getInstance(databaseUrl).getReference("users").child(userId)
 
-    dbRef.get().addOnSuccessListener { snapshot ->
-        if (snapshot.exists()) {
-            val tpBase = snapshot.child("tp").value?.toString()?.toIntOrNull() ?: 0
-            val rpBase = snapshot.child("rp").value?.toString()?.toIntOrNull() ?: 0
+    fetchWidgetData(context, userId) { data, errorMsg ->
+        try {
             val currentTimeSeconds = System.currentTimeMillis() / 1000
-            val lastUpdateTp = snapshot.child("last_update_tp").value?.toString()?.toLongOrNull() ?: currentTimeSeconds
-            val lastUpdateRp = snapshot.child("last_update_rp").value?.toString()?.toLongOrNull() ?: currentTimeSeconds
-
-            val remoteBgUrl = snapshot.child("bg_url").value?.toString()
+            val remoteBgUrl = data.bgUrl
 
             // Fetch color preference
             val useBlackText = sharedPref.getBoolean("use_black_text", false)
@@ -124,7 +118,7 @@ internal fun updateSmallAppWidget(context: Context, appWidgetManager: AppWidgetM
                         views.setTextColor(R.id.tv_small_rp_value, customTextColor)
                         views.setTextColor(R.id.tv_small_rp_time, customTextColor)
 
-                        appWidgetManager.updateAppWidget(appWidgetId, views)
+                        appWidgetManager.updateAppWidget(appWidgetIds, views)
                     } catch (e: Exception) {
                         e.printStackTrace()
                     }
@@ -139,22 +133,29 @@ internal fun updateSmallAppWidget(context: Context, appWidgetManager: AppWidgetM
                 views.setTextColor(R.id.tv_small_rp_time, Color.WHITE)
             }
 
-            val elapsedTp = if (currentTimeSeconds - lastUpdateTp > 0) currentTimeSeconds - lastUpdateTp else 0
-            var tpActuel = tpBase + (elapsedTp / 600).toInt()
+            val elapsedTp = if (currentTimeSeconds - data.lastUpdateTp > 0) currentTimeSeconds - data.lastUpdateTp else 0
+            var tpActuel = (data.tpBase ?: 0) + (elapsedTp / 600).toInt()
             val tpTimeStr = if (tpActuel >= 100) { tpActuel = 100; "Max" } else formatRemainingTimeSmall(((100 - tpActuel) * 600L) - (elapsedTp % 600))
 
-            val elapsedRp = if (currentTimeSeconds - lastUpdateRp > 0) currentTimeSeconds - lastUpdateRp else 0
-            var rpActuel = rpBase + (elapsedRp / 7200).toInt()
+            val elapsedRp = if (currentTimeSeconds - data.lastUpdateRp > 0) currentTimeSeconds - data.lastUpdateRp else 0
+            var rpActuel = (data.rpBase ?: 0) + (elapsedRp / 7200).toInt()
             val rpTimeStr = if (rpActuel >= 5) { rpActuel = 5; "Max" } else formatRemainingTimeSmall(((5 - rpActuel) * 7200L) - (elapsedRp % 7200))
 
-            views.setTextViewText(R.id.tv_small_tp_value, "$tpActuel/100")
-            views.setTextViewText(R.id.tv_small_tp_time, tpTimeStr)
-            views.setTextViewText(R.id.tv_small_rp_value, "$rpActuel/5")
-            views.setTextViewText(R.id.tv_small_rp_time, rpTimeStr)
+            // Values never synced keep the placeholder of the layout
+            if (data.tpBase != null) {
+                views.setTextViewText(R.id.tv_small_tp_value, "$tpActuel/100")
+                views.setTextViewText(R.id.tv_small_tp_time, tpTimeStr)
+            }
+            if (data.rpBase != null) {
+                views.setTextViewText(R.id.tv_small_rp_value, "$rpActuel/5")
+                views.setTextViewText(R.id.tv_small_rp_time, rpTimeStr)
+            }
 
-            views.setTextViewText(R.id.tv_small_sync_status, Html.fromHtml("⇋ <b>Sync</b>", Html.FROM_HTML_MODE_LEGACY))
+            views.setTextViewText(R.id.tv_small_sync_status, Html.fromHtml("⇋ <b>${errorMsg ?: "Sync"}</b>", Html.FROM_HTML_MODE_LEGACY))
 
-            appWidgetManager.updateAppWidget(appWidgetId, views)
+            appWidgetManager.updateAppWidget(appWidgetIds, views)
+        } finally {
+            onFinished()
         }
     }
 }
