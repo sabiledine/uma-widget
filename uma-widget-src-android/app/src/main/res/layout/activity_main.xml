@@ -102,6 +102,29 @@
                         android:paddingEnd="16dp"
                         android:inputType="numberPassword"
                         android:maxLength="4"/>
+
+                    <Switch
+                        android:id="@+id/switch_own_account"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:minHeight="48dp"
+                        android:text="Separate account for this widget"
+                        android:textColor="#1A2F4B"
+                        android:textSize="14sp"
+                        android:textStyle="bold"
+                        android:thumbTint="#FF7DB4"
+                        android:trackTint="#BBFF7DB4"
+                        android:visibility="gone"/>
+
+                    <TextView
+                        android:id="@+id/tv_account_hint"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="Tap a widget to give it its own account"
+                        android:textColor="#1A2F4B"
+                        android:textSize="12sp"/>
                 </LinearLayout>
             </androidx.cardview.widget.CardView>
 

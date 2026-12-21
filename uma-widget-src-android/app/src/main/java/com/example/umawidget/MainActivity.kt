@@ -6,8 +6,8 @@ import android.net.Uri
 import android.os.Build
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
-import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.graphics.Color
 import android.os.Bundle
 import android.widget.Button
@@ -46,6 +46,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchNotifyRp: Switch
     private lateinit var inputTpThreshold: EditText
     private lateinit var btnGallery: Button
+    private lateinit var switchOwnAccount: Switch
+
+    // Widget that opened the app, 0 when opened from the launcher
+    private var appWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
 
     // Image shown in the app, saved only with the save button
     private var currentImage: File? = null
@@ -80,6 +84,15 @@ class MainActivity : AppCompatActivity() {
         switchNotifyRp = findViewById(R.id.switch_notify_rp)
         inputTpThreshold = findViewById(R.id.input_tp_threshold)
         btnGallery = findViewById(R.id.btn_gallery)
+        switchOwnAccount = findViewById(R.id.switch_own_account)
+
+        val openedId = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+        if (openedId in getAllWidgetIds(this)) {
+            appWidgetId = openedId
+            switchOwnAccount.visibility = android.view.View.VISIBLE
+            switchOwnAccount.isChecked = hasOwnAccount(this, appWidgetId)
+            findViewById<TextView>(R.id.tv_account_hint).visibility = android.view.View.GONE
+        }
 
         val btnReseauSocial = findViewById<ImageView>(R.id.btn_reseau_social)
         btnReseauSocial.setOnClickListener {
@@ -140,6 +153,20 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onPostCreate(savedInstanceState: Bundle?) {
+        super.onPostCreate(savedInstanceState)
+        updatePreview()
+
+        // Set here so a screen rotation doesn't reload the saved account
+        switchOwnAccount.setOnCheckedChangeListener { _, isChecked ->
+            if (!isChecked || hasOwnAccount(this, appWidgetId)) loadSavedData() else updatePreview()
+        }
+    }
+
+    private fun getCurrentPrefs(): SharedPreferences {
+        return if (switchOwnAccount.isChecked) getOwnPrefs(this, appWidgetId) else getMainPrefs(this)
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("current_image", currentImage?.path ?: "")
@@ -180,7 +207,7 @@ class MainActivity : AppCompatActivity() {
     private fun updatePreview() {
         if (isDestroyed) return
 
-        val sharedPref = getSharedPreferences("UmaWidgetPrefs", Context.MODE_PRIVATE)
+        val sharedPref = getCurrentPrefs()
         val userId = "${inputPseudo.text.toString().trim()}-${inputPin.text.toString().trim()}"
         val data = loadLastData(sharedPref, userId)
         val currentTimeSeconds = System.currentTimeMillis() / 1000
@@ -253,7 +280,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadSavedData() {
-        val sharedPref = getSharedPreferences("UmaWidgetPrefs", Context.MODE_PRIVATE)
+        val sharedPref = getCurrentPrefs()
         inputPseudo.setText(sharedPref.getString("pseudo", ""))
         inputPin.setText(sharedPref.getString("pin", ""))
 
@@ -314,8 +341,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun saveLocally(pseudo: String, pin: String, bgUrl: String, useAppBg: Boolean, useBlackText: Boolean) {
-        val sharedPref = getSharedPreferences("UmaWidgetPrefs", Context.MODE_PRIVATE)
+        val sharedPref = getCurrentPrefs()
         val editor = sharedPref.edit()
+
+        // Back to the main account
+        if (!switchOwnAccount.isChecked && hasOwnAccount(this, appWidgetId)) {
+            deleteOwnPrefs(this, appWidgetId)
+        }
 
         val tpThreshold = inputTpThreshold.text.toString().toIntOrNull()?.coerceIn(1, 100) ?: 100
         inputTpThreshold.setText(tpThreshold.toString())
@@ -393,7 +425,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateButtonUI() {
-        val sharedPref = getSharedPreferences("UmaWidgetPrefs", Context.MODE_PRIVATE)
+        val sharedPref = getCurrentPrefs()
         val existingPseudo = sharedPref.getString("pseudo", null)
 
         if (existingPseudo != null) {

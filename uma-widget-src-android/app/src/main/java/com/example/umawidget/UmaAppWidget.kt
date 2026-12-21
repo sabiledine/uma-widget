@@ -11,6 +11,7 @@ import com.bumptech.glide.Glide
 import java.text.SimpleDateFormat
 import java.util.*
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Matrix
@@ -41,9 +42,22 @@ class UmaAppWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         // Keep the process alive until the sync is finished
         val pendingResult = goAsync()
-        updateAppWidget(context, appWidgetManager, appWidgetIds) {
-            pendingResult.finish()
+        val remaining = AtomicInteger(appWidgetIds.size)
+        if (appWidgetIds.isEmpty()) pendingResult.finish()
+
+        for (appWidgetId in appWidgetIds) {
+            updateAppWidget(context, appWidgetManager, appWidgetId) {
+                if (remaining.decrementAndGet() == 0) pendingResult.finish()
+            }
         }
+    }
+
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        for (appWidgetId in appWidgetIds) {
+            deleteOwnPrefs(context, appWidgetId)
+        }
+        cleanImages(context)
+        checkRecharge(context)
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -63,13 +77,13 @@ class UmaAppWidget : AppWidgetProvider() {
     }
 }
 
-internal fun updateAppWidget(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray, onFinished: () -> Unit) {
+internal fun updateAppWidget(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int, onFinished: () -> Unit) {
     val views = RemoteViews(context.packageName, R.layout.uma_app_widget)
 
-    val intent = Intent(context, MainActivity::class.java)
+    val intent = getSettingsIntent(context, appWidgetId)
     val pendingIntent = PendingIntent.getActivity(
         context,
-        0,
+        appWidgetId,
         intent,
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
@@ -93,20 +107,20 @@ internal fun updateAppWidget(context: Context, appWidgetManager: AppWidgetManage
     views.setTextViewText(R.id.widget_day, dayFormat.format(currentDate))
     views.setTextViewText(R.id.widget_date, dateFormat.format(currentDate))
 
-    val sharedPref = context.getSharedPreferences("UmaWidgetPrefs", Context.MODE_PRIVATE)
+    val sharedPref = getWidgetPrefs(context, appWidgetId)
     val pseudo = sharedPref.getString("pseudo", "")
     val pin = sharedPref.getString("pin", "")
 
     if (pseudo.isNullOrEmpty() || pin.isNullOrEmpty()) {
         views.setTextViewText(R.id.tv_sync_status, "Open the app")
-        appWidgetManager.updateAppWidget(appWidgetIds, views)
+        appWidgetManager.updateAppWidget(appWidgetId, views)
         onFinished()
         return
     }
 
     val userId = "$pseudo-$pin"
 
-    fetchWidgetData(context, userId) { data, errorMsg ->
+    fetchWidgetData(context, sharedPref, userId) { data, errorMsg ->
         var imageThread: Thread? = null
         val currentTimeSeconds = System.currentTimeMillis() / 1000
         val remoteBgUrl = data.bgUrl
@@ -145,10 +159,10 @@ internal fun updateAppWidget(context: Context, appWidgetManager: AppWidgetManage
                     views.setTextColor(R.id.tv_rp_time, customTextColor)
                     views.setTextColor(R.id.tv_free_karats_label, customTextColor)
 
-                    appWidgetManager.updateAppWidget(appWidgetIds, views)
+                    appWidgetManager.updateAppWidget(appWidgetId, views)
                 } catch (e: Exception) {
                     e.printStackTrace()
-                    appWidgetManager.updateAppWidget(appWidgetIds, views)
+                    appWidgetManager.updateAppWidget(appWidgetId, views)
                 } finally {
                     onFinished()
                 }
@@ -201,10 +215,10 @@ internal fun updateAppWidget(context: Context, appWidgetManager: AppWidgetManage
 
         if (imageThread != null) {
             // Partial update to keep the current image while the new one loads
-            appWidgetManager.partiallyUpdateAppWidget(appWidgetIds, views)
+            appWidgetManager.partiallyUpdateAppWidget(appWidgetId, views)
             imageThread.start()
         } else {
-            appWidgetManager.updateAppWidget(appWidgetIds, views)
+            appWidgetManager.updateAppWidget(appWidgetId, views)
             onFinished()
         }
     }

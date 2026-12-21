@@ -23,8 +23,7 @@ internal class WidgetData(
 )
 
 // Always calls onResult once, with a short error message if the sync failed
-internal fun fetchWidgetData(context: Context, userId: String, onResult: (WidgetData, String?) -> Unit) {
-    val sharedPref = context.getSharedPreferences("UmaWidgetPrefs", Context.MODE_PRIVATE)
+internal fun fetchWidgetData(context: Context, sharedPref: SharedPreferences, userId: String, onResult: (WidgetData, String?) -> Unit) {
     val lastData = loadLastData(sharedPref, userId)
 
     if (!isOnline(context)) {

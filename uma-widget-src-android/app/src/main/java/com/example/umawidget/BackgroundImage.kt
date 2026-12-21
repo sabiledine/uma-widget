@@ -43,10 +43,10 @@ internal fun savePickedImage(context: Context): String {
 
 // Delete the images that are no longer used
 internal fun cleanImages(context: Context) {
-    val sharedPref = context.getSharedPreferences("UmaWidgetPrefs", Context.MODE_PRIVATE)
-    val usedImage = sharedPref.getString("bg_image", "")
+    val allPrefs = getAllWidgetIds(context).map { getWidgetPrefs(context, it) } + getMainPrefs(context)
+    val usedImages = allPrefs.map { it.getString("bg_image", "") }
 
     context.filesDir.listFiles()?.forEach { file ->
-        if (file.name.startsWith("bg_image_") && file.name != usedImage) file.delete()
+        if (file.name.startsWith("bg_image_") && file.name !in usedImages) file.delete()
     }
 }
