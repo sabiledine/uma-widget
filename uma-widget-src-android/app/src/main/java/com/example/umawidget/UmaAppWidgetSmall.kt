@@ -16,6 +16,7 @@ import android.graphics.Paint
 import com.bumptech.glide.load.engine.bitmap_recycle.BitmapPool
 import com.bumptech.glide.load.resource.bitmap.BitmapTransformation
 import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 import android.text.Html
 
 class UmaAppWidgetSmall : AppWidgetProvider() {
@@ -85,76 +86,83 @@ internal fun updateSmallAppWidget(context: Context, appWidgetManager: AppWidgetM
     val userId = "$pseudo-$pin"
 
     fetchWidgetData(context, userId) { data, errorMsg ->
-        try {
-            val currentTimeSeconds = System.currentTimeMillis() / 1000
-            val remoteBgUrl = data.bgUrl
+        var imageThread: Thread? = null
+        val currentTimeSeconds = System.currentTimeMillis() / 1000
+        val remoteBgUrl = data.bgUrl
 
-            // Fetch color preference
-            val useBlackText = sharedPref.getBoolean("use_black_text", false)
-            val customTextColor = if (useBlackText) Color.BLACK else Color.WHITE
+        // Fetch color preference
+        val useBlackText = sharedPref.getBoolean("use_black_text", false)
+        val customTextColor = if (useBlackText) Color.BLACK else Color.WHITE
 
-            if (!remoteBgUrl.isNullOrEmpty()) {
-                views.setViewVisibility(R.id.widget_small_background_img, android.view.View.VISIBLE)
-                views.setInt(R.id.widget_small_main_layout, "setBackgroundResource", 0)
+        if (!remoteBgUrl.isNullOrEmpty()) {
+            views.setViewVisibility(R.id.widget_small_background_img, android.view.View.VISIBLE)
+            views.setInt(R.id.widget_small_main_layout, "setBackgroundResource", 0)
 
-                val alignChoice = sharedPref.getString("bg_align", "CENTER") ?: "CENTER"
+            val alignChoice = sharedPref.getString("bg_align", "CENTER") ?: "CENTER"
 
-                Thread {
-                    try {
-                        val bitmap = Glide.with(context.applicationContext)
-                            .asBitmap()
-                            .load(remoteBgUrl)
-                            .override(300, 300)
-                            .transform(AlignmentCropSmall(alignChoice))
-                            .submit()
-                            .get()
+            imageThread = Thread {
+                try {
+                    val bitmap = Glide.with(context.applicationContext)
+                        .asBitmap()
+                        .load(remoteBgUrl)
+                        .override(300, 300)
+                        .transform(AlignmentCropSmall(alignChoice))
+                        .submit()
+                        .get(IMAGE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
 
-                        views.setImageViewBitmap(R.id.widget_small_background_img, bitmap)
+                    views.setImageViewBitmap(R.id.widget_small_background_img, bitmap)
 
-                        // Apply color preference
-                        views.setTextColor(R.id.tv_small_sync_status, customTextColor)
-                        views.setTextColor(R.id.tv_small_tp_value, customTextColor)
-                        views.setTextColor(R.id.tv_small_tp_time, customTextColor)
-                        views.setTextColor(R.id.tv_small_rp_value, customTextColor)
-                        views.setTextColor(R.id.tv_small_rp_time, customTextColor)
+                    // Apply color preference
+                    views.setTextColor(R.id.tv_small_sync_status, customTextColor)
+                    views.setTextColor(R.id.tv_small_tp_value, customTextColor)
+                    views.setTextColor(R.id.tv_small_tp_time, customTextColor)
+                    views.setTextColor(R.id.tv_small_rp_value, customTextColor)
+                    views.setTextColor(R.id.tv_small_rp_time, customTextColor)
 
-                        appWidgetManager.updateAppWidget(appWidgetIds, views)
-                    } catch (e: Exception) {
-                        e.printStackTrace()
-                    }
-                }.start()
-            } else {
-                views.setViewVisibility(R.id.widget_small_background_img, android.view.View.GONE)
-                views.setInt(R.id.widget_small_main_layout, "setBackgroundResource", R.drawable.widget_shape)
-                views.setTextColor(R.id.tv_small_sync_status, Color.WHITE)
-                views.setTextColor(R.id.tv_small_tp_value, Color.WHITE)
-                views.setTextColor(R.id.tv_small_tp_time, Color.WHITE)
-                views.setTextColor(R.id.tv_small_rp_value, Color.WHITE)
-                views.setTextColor(R.id.tv_small_rp_time, Color.WHITE)
+                    appWidgetManager.updateAppWidget(appWidgetIds, views)
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                    appWidgetManager.updateAppWidget(appWidgetIds, views)
+                } finally {
+                    onFinished()
+                }
             }
+        } else {
+            views.setViewVisibility(R.id.widget_small_background_img, android.view.View.GONE)
+            views.setInt(R.id.widget_small_main_layout, "setBackgroundResource", R.drawable.widget_shape)
+            views.setTextColor(R.id.tv_small_sync_status, Color.WHITE)
+            views.setTextColor(R.id.tv_small_tp_value, Color.WHITE)
+            views.setTextColor(R.id.tv_small_tp_time, Color.WHITE)
+            views.setTextColor(R.id.tv_small_rp_value, Color.WHITE)
+            views.setTextColor(R.id.tv_small_rp_time, Color.WHITE)
+        }
 
-            val elapsedTp = if (currentTimeSeconds - data.lastUpdateTp > 0) currentTimeSeconds - data.lastUpdateTp else 0
-            var tpActuel = (data.tpBase ?: 0) + (elapsedTp / 600).toInt()
-            val tpTimeStr = if (tpActuel >= 100) { tpActuel = 100; "Max" } else formatRemainingTimeSmall(((100 - tpActuel) * 600L) - (elapsedTp % 600))
+        val elapsedTp = if (currentTimeSeconds - data.lastUpdateTp > 0) currentTimeSeconds - data.lastUpdateTp else 0
+        var tpActuel = (data.tpBase ?: 0) + (elapsedTp / 600).toInt()
+        val tpTimeStr = if (tpActuel >= 100) { tpActuel = 100; "Max" } else formatRemainingTimeSmall(((100 - tpActuel) * 600L) - (elapsedTp % 600))
 
-            val elapsedRp = if (currentTimeSeconds - data.lastUpdateRp > 0) currentTimeSeconds - data.lastUpdateRp else 0
-            var rpActuel = (data.rpBase ?: 0) + (elapsedRp / 7200).toInt()
-            val rpTimeStr = if (rpActuel >= 5) { rpActuel = 5; "Max" } else formatRemainingTimeSmall(((5 - rpActuel) * 7200L) - (elapsedRp % 7200))
+        val elapsedRp = if (currentTimeSeconds - data.lastUpdateRp > 0) currentTimeSeconds - data.lastUpdateRp else 0
+        var rpActuel = (data.rpBase ?: 0) + (elapsedRp / 7200).toInt()
+        val rpTimeStr = if (rpActuel >= 5) { rpActuel = 5; "Max" } else formatRemainingTimeSmall(((5 - rpActuel) * 7200L) - (elapsedRp % 7200))
 
-            // Values never synced keep the placeholder of the layout
-            if (data.tpBase != null) {
-                views.setTextViewText(R.id.tv_small_tp_value, "$tpActuel/100")
-                views.setTextViewText(R.id.tv_small_tp_time, tpTimeStr)
-            }
-            if (data.rpBase != null) {
-                views.setTextViewText(R.id.tv_small_rp_value, "$rpActuel/5")
-                views.setTextViewText(R.id.tv_small_rp_time, rpTimeStr)
-            }
+        // Values never synced keep the placeholder of the layout
+        if (data.tpBase != null) {
+            views.setTextViewText(R.id.tv_small_tp_value, "$tpActuel/100")
+            views.setTextViewText(R.id.tv_small_tp_time, tpTimeStr)
+        }
+        if (data.rpBase != null) {
+            views.setTextViewText(R.id.tv_small_rp_value, "$rpActuel/5")
+            views.setTextViewText(R.id.tv_small_rp_time, rpTimeStr)
+        }
 
-            views.setTextViewText(R.id.tv_small_sync_status, Html.fromHtml("⇋ <b>${errorMsg ?: "Sync"}</b>", Html.FROM_HTML_MODE_LEGACY))
+        views.setTextViewText(R.id.tv_small_sync_status, Html.fromHtml("⇋ <b>${errorMsg ?: "Sync"}</b>", Html.FROM_HTML_MODE_LEGACY))
 
+        if (imageThread != null) {
+            // Partial update to keep the current image while the new one loads
+            appWidgetManager.partiallyUpdateAppWidget(appWidgetIds, views)
+            imageThread.start()
+        } else {
             appWidgetManager.updateAppWidget(appWidgetIds, views)
-        } finally {
             onFinished()
         }
     }

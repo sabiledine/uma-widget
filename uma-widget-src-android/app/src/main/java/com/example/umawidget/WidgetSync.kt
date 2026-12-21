@@ -8,8 +8,9 @@ import android.os.Handler
 import android.os.Looper
 import com.google.firebase.database.FirebaseDatabase
 
-// Must stay under the 10s limit of a broadcast receiver
-private const val SYNC_TIMEOUT_MS = 8000L
+// Both together must stay under the 10s limit of a broadcast receiver
+private const val SYNC_TIMEOUT_MS = 5000L
+internal const val IMAGE_TIMEOUT_MS = 4000L
 
 internal class WidgetData(
     val tpBase: Int?,

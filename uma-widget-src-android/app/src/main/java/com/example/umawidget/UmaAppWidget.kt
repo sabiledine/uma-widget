@@ -10,6 +10,7 @@ import android.widget.RemoteViews
 import com.bumptech.glide.Glide
 import java.text.SimpleDateFormat
 import java.util.*
+import java.util.concurrent.TimeUnit
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Matrix
@@ -106,96 +107,103 @@ internal fun updateAppWidget(context: Context, appWidgetManager: AppWidgetManage
     val userId = "$pseudo-$pin"
 
     fetchWidgetData(context, userId) { data, errorMsg ->
-        try {
-            val currentTimeSeconds = System.currentTimeMillis() / 1000
-            val remoteBgUrl = data.bgUrl
+        var imageThread: Thread? = null
+        val currentTimeSeconds = System.currentTimeMillis() / 1000
+        val remoteBgUrl = data.bgUrl
 
-            // Fetch user selected color preference
-            val useBlackText = sharedPref.getBoolean("use_black_text", false)
-            val customTextColor = if (useBlackText) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+        // Fetch user selected color preference
+        val useBlackText = sharedPref.getBoolean("use_black_text", false)
+        val customTextColor = if (useBlackText) android.graphics.Color.BLACK else android.graphics.Color.WHITE
 
-            if (!remoteBgUrl.isNullOrEmpty()) {
-                views.setViewVisibility(R.id.widget_background_img, android.view.View.VISIBLE)
-                views.setViewVisibility(R.id.tv_no_bg_message, android.view.View.GONE)
+        if (!remoteBgUrl.isNullOrEmpty()) {
+            views.setViewVisibility(R.id.widget_background_img, android.view.View.VISIBLE)
+            views.setViewVisibility(R.id.tv_no_bg_message, android.view.View.GONE)
 
-                val alignChoice = sharedPref.getString("bg_align", "CENTER") ?: "CENTER"
+            val alignChoice = sharedPref.getString("bg_align", "CENTER") ?: "CENTER"
 
-                Thread {
-                    try {
-                        val bitmap = Glide.with(context.applicationContext)
-                            .asBitmap()
-                            .load(remoteBgUrl)
-                            .override(800, 400)
-                            .transform(AlignmentCrop(alignChoice))
-                            .submit()
-                            .get()
+            imageThread = Thread {
+                try {
+                    val bitmap = Glide.with(context.applicationContext)
+                        .asBitmap()
+                        .load(remoteBgUrl)
+                        .override(800, 400)
+                        .transform(AlignmentCrop(alignChoice))
+                        .submit()
+                        .get(IMAGE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
 
-                        views.setImageViewBitmap(R.id.widget_background_img, bitmap)
+                    views.setImageViewBitmap(R.id.widget_background_img, bitmap)
 
-                        // Apply color preference
-                        views.setTextColor(R.id.widget_day, customTextColor)
-                        views.setTextColor(R.id.widget_date, customTextColor)
-                        views.setTextColor(R.id.tv_sync_status, customTextColor)
-                        views.setTextColor(R.id.tv_tp_value, customTextColor)
-                        views.setTextColor(R.id.tv_rp_value, customTextColor)
-                        views.setTextColor(R.id.tv_karats_value, customTextColor)
-                        views.setTextColor(R.id.tv_tp_time, customTextColor)
-                        views.setTextColor(R.id.tv_rp_time, customTextColor)
-                        views.setTextColor(R.id.tv_free_karats_label, customTextColor)
+                    // Apply color preference
+                    views.setTextColor(R.id.widget_day, customTextColor)
+                    views.setTextColor(R.id.widget_date, customTextColor)
+                    views.setTextColor(R.id.tv_sync_status, customTextColor)
+                    views.setTextColor(R.id.tv_tp_value, customTextColor)
+                    views.setTextColor(R.id.tv_rp_value, customTextColor)
+                    views.setTextColor(R.id.tv_karats_value, customTextColor)
+                    views.setTextColor(R.id.tv_tp_time, customTextColor)
+                    views.setTextColor(R.id.tv_rp_time, customTextColor)
+                    views.setTextColor(R.id.tv_free_karats_label, customTextColor)
 
-                        appWidgetManager.updateAppWidget(appWidgetIds, views)
-                    } catch (e: Exception) {
-                        e.printStackTrace()
-                    }
-                }.start()
-            } else {
-                views.setViewVisibility(R.id.widget_background_img, android.view.View.GONE)
-                views.setViewVisibility(R.id.tv_no_bg_message, android.view.View.VISIBLE)
+                    appWidgetManager.updateAppWidget(appWidgetIds, views)
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                    appWidgetManager.updateAppWidget(appWidgetIds, views)
+                } finally {
+                    onFinished()
+                }
             }
+        } else {
+            views.setViewVisibility(R.id.widget_background_img, android.view.View.GONE)
+            views.setViewVisibility(R.id.tv_no_bg_message, android.view.View.VISIBLE)
+        }
 
-            val elapsedSecondsTp = if (currentTimeSeconds - data.lastUpdateTp > 0) currentTimeSeconds - data.lastUpdateTp else 0
-            val tpGagnes = (elapsedSecondsTp / 600).toInt()
-            var tpActuel = (data.tpBase ?: 0) + tpGagnes
+        val elapsedSecondsTp = if (currentTimeSeconds - data.lastUpdateTp > 0) currentTimeSeconds - data.lastUpdateTp else 0
+        val tpGagnes = (elapsedSecondsTp / 600).toInt()
+        var tpActuel = (data.tpBase ?: 0) + tpGagnes
 
-            val tpTimeStr = if (tpActuel >= 100) {
-                tpActuel = 100
-                "Max"
-            } else {
-                val remainingSecondsTp = ((100 - tpActuel) * 600L) - (elapsedSecondsTp % 600)
-                formatRemainingTime(remainingSecondsTp)
-            }
+        val tpTimeStr = if (tpActuel >= 100) {
+            tpActuel = 100
+            "Max"
+        } else {
+            val remainingSecondsTp = ((100 - tpActuel) * 600L) - (elapsedSecondsTp % 600)
+            formatRemainingTime(remainingSecondsTp)
+        }
 
-            val elapsedSecondsRp = if (currentTimeSeconds - data.lastUpdateRp > 0) currentTimeSeconds - data.lastUpdateRp else 0
-            val rpGagnes = (elapsedSecondsRp / 7200).toInt()
-            var rpActuel = (data.rpBase ?: 0) + rpGagnes
+        val elapsedSecondsRp = if (currentTimeSeconds - data.lastUpdateRp > 0) currentTimeSeconds - data.lastUpdateRp else 0
+        val rpGagnes = (elapsedSecondsRp / 7200).toInt()
+        var rpActuel = (data.rpBase ?: 0) + rpGagnes
 
-            val rpTimeStr = if (rpActuel >= 5) {
-                rpActuel = 5
-                "Max"
-            } else {
-                val remainingSecondsRp = ((5 - rpActuel) * 7200L) - (elapsedSecondsRp % 7200)
-                formatRemainingTime(remainingSecondsRp)
-            }
+        val rpTimeStr = if (rpActuel >= 5) {
+            rpActuel = 5
+            "Max"
+        } else {
+            val remainingSecondsRp = ((5 - rpActuel) * 7200L) - (elapsedSecondsRp % 7200)
+            formatRemainingTime(remainingSecondsRp)
+        }
 
-            // Values never synced keep the placeholder of the layout
-            if (data.tpBase != null) {
-                views.setTextViewText(R.id.tv_tp_value, "$tpActuel/100")
-                views.setTextViewText(R.id.tv_tp_time, tpTimeStr)
-            }
-            if (data.rpBase != null) {
-                views.setTextViewText(R.id.tv_rp_value, "$rpActuel/5")
-                views.setTextViewText(R.id.tv_rp_time, rpTimeStr)
-            }
-            if (data.karatsTotal != null) {
-                views.setTextViewText(R.id.tv_karats_value, data.karatsTotal)
-            }
+        // Values never synced keep the placeholder of the layout
+        if (data.tpBase != null) {
+            views.setTextViewText(R.id.tv_tp_value, "$tpActuel/100")
+            views.setTextViewText(R.id.tv_tp_time, tpTimeStr)
+        }
+        if (data.rpBase != null) {
+            views.setTextViewText(R.id.tv_rp_value, "$rpActuel/5")
+            views.setTextViewText(R.id.tv_rp_time, rpTimeStr)
+        }
+        if (data.karatsTotal != null) {
+            views.setTextViewText(R.id.tv_karats_value, data.karatsTotal)
+        }
 
-            val sdf = SimpleDateFormat("HH:mm", Locale.getDefault())
-            val syncText = "<b>⇋ ${errorMsg ?: "Sync: ${sdf.format(Date())}"}</b>"
-            views.setTextViewText(R.id.tv_sync_status, Html.fromHtml(syncText, Html.FROM_HTML_MODE_LEGACY))
+        val sdf = SimpleDateFormat("HH:mm", Locale.getDefault())
+        val syncText = "<b>⇋ ${errorMsg ?: "Sync: ${sdf.format(Date())}"}</b>"
+        views.setTextViewText(R.id.tv_sync_status, Html.fromHtml(syncText, Html.FROM_HTML_MODE_LEGACY))
 
+        if (imageThread != null) {
+            // Partial update to keep the current image while the new one loads
+            appWidgetManager.partiallyUpdateAppWidget(appWidgetIds, views)
+            imageThread.start()
+        } else {
             appWidgetManager.updateAppWidget(appWidgetIds, views)
-        } finally {
             onFinished()
         }
     }

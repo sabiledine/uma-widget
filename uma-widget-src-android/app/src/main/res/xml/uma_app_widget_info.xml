@@ -5,6 +5,7 @@
     android:targetCellHeight="2"
     android:minWidth="276dp"
     android:minHeight="130dp"
+    android:updatePeriodMillis="1800000"
     android:resizeMode="none"
     android:previewImage="@drawable/widget_preview"
     android:widgetCategory="home_screen" />
